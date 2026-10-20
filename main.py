@@ -1,0 +1,88 @@
+import torch
+import torch.nn.functional as F
+from torch import logit, nn
+
+from layers import Embedding
+
+with open("input.txt", encoding="utf-8") as f:
+    text = f.read()
+
+chars = sorted(set(text))
+vocab_size = len(chars)
+string_to_int = {char: i for i, char in enumerate(chars)}
+int_to_string = {i: char for i, char in enumerate(chars)}
+
+
+def encode(s: str):
+    return [string_to_int[char] for char in s]
+
+
+def decode(l: list[int]):
+    return "".join(int_to_string[i] for i in l)
+
+
+data = torch.tensor(encode(text), dtype=torch.long)
+n = int(0.9 * len(data))
+train_data = data[:n]
+val_data = data[n:]
+
+block_size, batch_size = 8, 32
+
+
+def get_batch(type):
+    d = train_data if type == "train" else val_data
+    ix = torch.randint(0, len(d) - block_size, (batch_size,))
+    x = torch.stack([d[i : i + block_size] for i in ix])
+    y = torch.stack([d[i + 1 : i + block_size + 1] for i in ix])
+    return x, y
+
+
+class Model1(nn.Module):
+    def __init__(self, vocab_size):
+        super().__init__()
+        self.table = Embedding(vocab_size, vocab_size)
+
+    def forward(self, idx, targets=None):
+        logits = self.table(idx)
+        if targets is None:
+            return logits, None
+        B, T, V = logits.shape
+        loss = F.cross_entropy(logits.view(B * T, V), targets.view(B * T))
+        return logits, loss
+
+
+@torch.no_grad()
+def estimate_loss():
+    out = {}
+    for split in ["train", "val"]:
+        losses = [model(*get_batch(split))[1].item() for _ in range(200)]
+        out[split] = sum(losses) / len(losses)
+    return out
+
+
+model = Model1(vocab_size)
+
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
+for step in range(5000):
+    xb, yb = get_batch("train")
+    logits, loss = model(xb, yb)
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+    if step % 500 == 0:
+        print(step, estimate_loss())
+
+
+@torch.no_grad()
+def generate(model, idx, n_new):
+    for _ in range(n_new):
+        logits, _ = model(idx)
+        logits = logits[:, -1, :]
+        probs = F.softmax(logits, dim=-1)
+        next = torch.multinomial(probs, num_samples=1)
+        idx = torch.cat([idx, next], dim=-1)
+    return idx
+
+
+start = torch.zeros((1, 1), dtype=torch.long)
+print(decode(generate(model, start, 300)[0].tolist()))

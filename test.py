@@ -1,7 +1,7 @@
 import sys
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from layers import Embedding, LayerNorm, Linear
 
@@ -33,17 +33,27 @@ def compare(name, mine, ref, x):
         out_mine, out_ref = mine(x), ref(x)
         out_mine.sum().backward()
         out_ref.sum().backward()
-        return out_mine.shape == out_ref.shape and torch.allclose(out_mine, out_ref, atol=1e-5)
+        return out_mine.shape == out_ref.shape and torch.allclose(
+            out_mine, out_ref, atol=1e-5
+        )
 
     check(f"{name} forward", forward_and_backward)
     for (p_name, p_mine), p_ref in zip(mine.named_parameters(), ref.parameters()):
-        check(f"{name} {p_name} grad", lambda: p_mine.grad is not None and torch.allclose(p_mine.grad, p_ref.grad, atol=1e-5))
+        check(
+            f"{name} {p_name} grad",
+            lambda: (
+                p_mine.grad is not None
+                and torch.allclose(p_mine.grad, p_ref.grad, atol=1e-5)
+            ),
+        )
 
 
 # --- Linear ---
 x = torch.randn(4, 8, 32)  # (B, T, C)
 compare("Linear 32->16", Linear(32, 16), nn.Linear(32, 16), x)
-compare("Linear 32->32", Linear(32, 32), nn.Linear(32, 32), x)  # equal sizes hide a missing .T
+compare(
+    "Linear 32->32", Linear(32, 32), nn.Linear(32, 32), x
+)  # equal sizes hide a missing .T
 compare("Linear no bias", Linear(32, 16, bias=False), nn.Linear(32, 16, bias=False), x)
 
 
@@ -78,14 +88,20 @@ check("Embedding init mean≈0 std≈1", embedding_init)
 
 # --- LayerNorm ---
 ref = nn.LayerNorm(32)
-with torch.no_grad():  # non-default values, otherwise a missing "+ bias" or "* weight" goes unnoticed
+with (
+    torch.no_grad()
+):  # non-default values, otherwise a missing "+ bias" or "* weight" goes unnoticed
     ref.weight.uniform_(0.5, 1.5)
     ref.bias.uniform_(-1, 1)
 compare("LayerNorm", LayerNorm(32), ref, torch.randn(4, 8, 32))
 
 check(
     "LayerNorm by hand [-1.225, 0, 1.225]",
-    lambda: torch.allclose(LayerNorm(3)(torch.tensor([2.0, 4.0, 6.0])), torch.tensor([-1.2247, 0.0, 1.2247]), atol=1e-4),
+    lambda: torch.allclose(
+        LayerNorm(3)(torch.tensor([2.0, 4.0, 6.0])),
+        torch.tensor([-1.2247, 0.0, 1.2247]),
+        atol=1e-4,
+    ),
 )
 
 print(f"\n{failures} failure(s)" if failures else "\nAll checks passed")
