@@ -99,8 +99,10 @@ class Block(nn.Module):
         super().__init__()
         self.sa = MultiHeadAttention(n_embd, num_heads, block_size)
         self.ffwd = FeedForward(n_embd)
+        self.ln1 = LayerNorm(n_embd)
+        self.ln2 = LayerNorm(n_embd)
 
     def forward(self, x):
-        x = x + self.sa(x)
-        x = x + self.ffwd(x)
+        x = x + self.sa(self.ln1(x))
+        x = x + self.ffwd(self.ln2(x))
         return x

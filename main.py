@@ -2,7 +2,20 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from layers import Block, Embedding, Linear
+from layers import Block, Embedding, LayerNorm, Linear
+
+# model
+block_size = 128
+n_embd = 192
+n_head = 6
+n_layer = 6
+# training
+batch_size = 32
+lr = 3e-4
+max_steps = 5000
+eval_interval = 500
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
 
 with open("input.txt", encoding="utf-8") as f:
     text = f.read()
@@ -26,15 +39,13 @@ n = int(0.9 * len(data))
 train_data = data[:n]
 val_data = data[n:]
 
-block_size, batch_size = 8, 32
-
 
 def get_batch(type):
     d = train_data if type == "train" else val_data
     ix = torch.randint(0, len(d) - block_size, (batch_size,))
     x = torch.stack([d[i : i + block_size] for i in ix])
     y = torch.stack([d[i + 1 : i + block_size + 1] for i in ix])
-    return x, y
+    return x.to(device), y.to(device)
 
 
 class Model1(nn.Module):
@@ -52,23 +63,23 @@ class Model1(nn.Module):
 
 
 class Model2(nn.Module):
-    def __init__(self, vocab_size, n_embd, block_size):
+    def __init__(self, vocab_size, n_embd, block_size, n_head, n_layer):
         super().__init__()
         self.token_emb = Embedding(vocab_size, n_embd)
         self.pos_emb = Embedding(block_size, n_embd)
         self.lm_head = Linear(n_embd, vocab_size)
         self.blocks = nn.Sequential(
-            Block(n_embd, 4, block_size),
-            Block(n_embd, 4, block_size),
-            Block(n_embd, 4, block_size),
+            *[Block(n_embd, n_head, block_size) for _ in range(n_layer)]
         )
+        self.ln_f = LayerNorm(n_embd)
 
     def forward(self, idx, targets=None):
         B, T = idx.shape
         tok = self.token_emb(idx)
-        pos = self.pos_emb(torch.arange(T))
+        pos = self.pos_emb(torch.arange(T, device=idx.device))
         x = tok + pos
         x = self.blocks(x)
+        x = self.ln_f(x)
         logits = self.lm_head(x)
         if targets is None:
             return logits, None
@@ -86,17 +97,17 @@ def estimate_loss():
     return out
 
 
-n_embd = 32
-model = Model2(vocab_size, n_embd, block_size)
+model = Model2(vocab_size, n_embd, block_size, n_head, n_layer).to(device)
+print(next(model.parameters()).device)
 
-optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
-for step in range(5000):
+optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
+for step in range(max_steps):
     xb, yb = get_batch("train")
     logits, loss = model(xb, yb)
     optimizer.zero_grad()
     loss.backward()
     optimizer.step()
-    if step % 500 == 0:
+    if step % eval_interval == 0:
         print(step, estimate_loss())
 
 
@@ -111,5 +122,5 @@ def generate(model, idx, n_new):
     return idx
 
 
-start = torch.zeros((1, 1), dtype=torch.long)
+start = torch.zeros((1, 1), dtype=torch.long, device=device)
 print(decode(generate(model, start, 300)[0].tolist()))
