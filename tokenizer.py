@@ -1,3 +1,6 @@
+import os
+
+
 def get_stats(ids):
     counts = {}
     for pair in zip(ids, ids[1:]):
@@ -53,10 +56,33 @@ def encode(text, merges):
     return ids
 
 
+def save_merges(merges, path):
+    with open(path, "w") as f:
+        for a, b in merges:
+            f.write(f"{a} {b}\n")
+
+
+def load_merges(path):
+    merges = {}
+    with open(path) as f:
+        for i, line in enumerate(f):
+            a, b = line.split()
+            a, b = int(a), int(b)
+            merges[(a, b)] = 256 + i
+    return merges
+
+
 if __name__ == "__main__":
     with open("data/input.txt", encoding="utf-8") as f:
         text = f.read()
-    merges = train(text, 1024)
+    if os.path.exists("merges.txt"):
+        merges = load_merges("merges.txt")
+        print("loaded merges.txt")
+    else:
+        merges = train(text, 1024)
+        save_merges(merges, "merges.txt")
+        print("trained and saved merges.txt")
+    print("save/load round trip:", load_merges("merges.txt") == merges)
     vocab = build_vocab(merges)
     for new_id in range(256, 266):
         print(new_id, repr(vocab[new_id].decode("utf-8", errors="replace")))
