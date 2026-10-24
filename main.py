@@ -9,6 +9,7 @@ block_size = 128
 n_embd = 192
 n_head = 6
 n_layer = 6
+dropout = 0.0
 # training
 batch_size = 32
 lr = 3e-4
@@ -63,13 +64,13 @@ class Model1(nn.Module):
 
 
 class Model2(nn.Module):
-    def __init__(self, vocab_size, n_embd, block_size, n_head, n_layer):
+    def __init__(self, vocab_size, n_embd, block_size, n_head, n_layer, dropout):
         super().__init__()
         self.token_emb = Embedding(vocab_size, n_embd)
         self.pos_emb = Embedding(block_size, n_embd)
         self.lm_head = Linear(n_embd, vocab_size)
         self.blocks = nn.Sequential(
-            *[Block(n_embd, n_head, block_size) for _ in range(n_layer)]
+            *[Block(n_embd, n_head, block_size, dropout) for _ in range(n_layer)]
         )
         self.ln_f = LayerNorm(n_embd)
 
@@ -90,14 +91,16 @@ class Model2(nn.Module):
 
 @torch.no_grad()
 def estimate_loss():
+    model.eval()  # dropout off while measuring
     out = {}
     for split in ["train", "val"]:
         losses = [model(*get_batch(split))[1].item() for _ in range(200)]
         out[split] = sum(losses) / len(losses)
+    model.train()  # dropout back on for training
     return out
 
 
-model = Model2(vocab_size, n_embd, block_size, n_head, n_layer).to(device)
+model = Model2(vocab_size, n_embd, block_size, n_head, n_layer, dropout).to(device)
 print(next(model.parameters()).device)
 
 optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
@@ -113,6 +116,7 @@ for step in range(max_steps):
 
 @torch.no_grad()
 def generate(model, idx, n_new):
+    model.eval()
     for _ in range(n_new):
         logits, _ = model(idx[:, -block_size:])
         logits = logits[:, -1, :]

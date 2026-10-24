@@ -45,16 +45,29 @@ class LayerNorm(nn.Module):
         return x * self.weight + self.bias
 
 
+class Dropout(nn.Module):
+    def __init__(self, p):
+        super().__init__()
+        self.p = p
+
+    def forward(self, x):
+        if not self.training or self.p == 0:
+            return x
+        mask = torch.rand_like(x) > self.p
+        return x * mask / (1 - self.p)
+
+
 class Head(nn.Module):
     tril: torch.Tensor
 
-    def __init__(self, n_embd, head_size, block_size):
+    def __init__(self, n_embd, head_size, block_size, dropout):
         super().__init__()
         self.head_size = head_size
         self.query = Linear(n_embd, head_size, bias=False)
         self.key = Linear(n_embd, head_size, bias=False)
         self.value = Linear(n_embd, head_size, bias=False)
         self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
+        self.dropout = Dropout(dropout)
 
     def forward(self, x):
         B, T, C = x.shape
@@ -64,41 +77,45 @@ class Head(nn.Module):
         scores = q @ k.transpose(-2, -1) * self.head_size**-0.5
         scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
         w = F.softmax(scores, dim=-1)
+        w = self.dropout(w)
         return w @ v
 
 
 class MultiHeadAttention(nn.Module):
-    def __init__(self, n_embd, num_heads, block_size):
+    def __init__(self, n_embd, num_heads, block_size, dropout):
         super().__init__()
         head_size = n_embd // num_heads
         self.heads = nn.ModuleList(
-            [Head(n_embd, head_size, block_size) for _ in range(num_heads)]
+            [Head(n_embd, head_size, block_size, dropout) for _ in range(num_heads)]
         )
         self.proj = Linear(n_embd, n_embd)
+        self.dropout = Dropout(dropout)
 
     def forward(self, x):
         out = torch.cat([h(x) for h in self.heads], dim=-1)
-        return self.proj(out)
+        return self.dropout(self.proj(out))
 
 
 class FeedForward(nn.Module):
-    def __init__(self, n_embd):
+    def __init__(self, n_embd, dropout):
         super().__init__()
         self.fc1 = Linear(n_embd, 4 * n_embd)
         self.fc2 = Linear(4 * n_embd, n_embd)
+        self.dropout = Dropout(dropout)
 
     def forward(self, x):
         x = self.fc1(x)
         x = torch.relu(x)
         x = self.fc2(x)
+        x = self.dropout(x)
         return x
 
 
 class Block(nn.Module):
-    def __init__(self, n_embd, num_heads, block_size):
+    def __init__(self, n_embd, num_heads, block_size, dropout):
         super().__init__()
-        self.sa = MultiHeadAttention(n_embd, num_heads, block_size)
-        self.ffwd = FeedForward(n_embd)
+        self.sa = MultiHeadAttention(n_embd, num_heads, block_size, dropout)
+        self.ffwd = FeedForward(n_embd, dropout)
         self.ln1 = LayerNorm(n_embd)
         self.ln2 = LayerNorm(n_embd)
 
