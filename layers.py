@@ -68,14 +68,27 @@ class Head(nn.Module):
         self.value = Linear(n_embd, head_size, bias=False)
         self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
         self.dropout = Dropout(dropout)
+        self.use_cache = False
+        self.cache_k = None
+        self.cache_v = None
 
     def forward(self, x):
         B, T, C = x.shape
         q = self.query(x)
         k = self.key(x)
         v = self.value(x)
+
+        if self.use_cache:
+            if self.cache_k is not None and self.cache_v is not None:
+                k = torch.cat([self.cache_k, k], dim=1)
+                v = torch.cat([self.cache_v, v], dim=1)
+            self.cache_k, self.cache_v = k, v
+
         scores = q @ k.transpose(-2, -1) * self.head_size**-0.5
-        scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+        T_total = k.shape[1]
+        scores = scores.masked_fill(
+            self.tril[T_total - T : T_total, :T_total] == 0, float("-inf")
+        )
         w = F.softmax(scores, dim=-1)
         w = self.dropout(w)
         return w @ v

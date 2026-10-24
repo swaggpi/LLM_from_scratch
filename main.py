@@ -5,7 +5,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from layers import Block, Embedding, LayerNorm, Linear
+from layers import Block, Embedding, Head, LayerNorm, Linear
 
 # model
 block_size = 256
@@ -23,7 +23,7 @@ eval_interval = 500
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
-with open("input.txt", encoding="utf-8") as f:
+with open("data/input.txt", encoding="utf-8") as f:
     text = f.read()
 
 chars = sorted(set(text))
@@ -79,10 +79,17 @@ class Model2(nn.Module):
         )
         self.ln_f = LayerNorm(n_embd)
 
-    def forward(self, idx, targets=None):
+    def set_cache(self, on):
+        for m in self.modules():
+            if isinstance(m, Head):
+                m.use_cache = on
+                m.cache_k = None
+                m.cache_v = None
+
+    def forward(self, idx, targets=None, start_pos=0):
         B, T = idx.shape
         tok = self.token_emb(idx)
-        pos = self.pos_emb(torch.arange(T, device=idx.device))
+        pos = self.pos_emb(torch.arange(start_pos, start_pos + T, device=idx.device))
         x = tok + pos
         x = self.blocks(x)
         x = self.ln_f(x)
@@ -124,14 +131,28 @@ else:
         if step % 100 == 0:  # quick progress line: current batch loss + time estimate
             elapsed = time.time() - start_time
             left = elapsed / (step + 1) * (max_steps - step - 1)
-            print(f"step {step}/{max_steps} | loss {loss.item():.3f} | {elapsed / 60:.1f} min elapsed, ~{left / 60:.0f} min left")
+            print(
+                f"step {step}/{max_steps} | loss {loss.item():.3f} | {elapsed / 60:.1f} min elapsed, ~{left / 60:.0f} min left"
+            )
         if step % eval_interval == 0 or step == max_steps - 1:
             losses = estimate_loss()
             print(f"EVAL step {step}: {losses}")
-            if losses["val"] < best_val:  # keep only the best model, so late overfitting can't overwrite it
+            if (
+                losses["val"] < best_val
+            ):  # keep only the best model, so late overfitting can't overwrite it
                 best_val = losses["val"]
                 torch.save(model.state_dict(), "model.pt")
                 print(f"  saved model.pt (new best val {best_val:.4f})")
+
+
+def sample_helper(logits, temperature, top_k):
+    logits = logits[:, -1, :] / temperature
+    if top_k is not None:
+        v, _ = torch.topk(logits, top_k)
+        logits[logits < v[:, [-1]]] = float("-inf")
+    probs = F.softmax(logits, dim=-1)
+    nxt = torch.multinomial(probs, num_samples=1)
+    return nxt
 
 
 @torch.no_grad()
@@ -139,13 +160,32 @@ def generate(model, idx, n_new, temperature=1.0, top_k=None):
     model.eval()
     for _ in range(n_new):
         logits, _ = model(idx[:, -block_size:])
-        logits = logits[:, -1, :] / temperature
-        if top_k is not None:
-            v, _ = torch.topk(logits, top_k)
-            logits[logits < v[:, [-1]]] = float("-inf")
-        probs = F.softmax(logits, dim=-1)
-        next = torch.multinomial(probs, num_samples=1)
-        idx = torch.cat([idx, next], dim=-1)
+        nxt = sample_helper(logits, temperature, top_k)
+
+        idx = torch.cat([idx, nxt], dim=-1)
+    return idx
+
+
+@torch.no_grad()
+def generate_cached(model, idx, n_new, temperature=1.0, top_k=None):
+    model.eval()
+    model.set_cache(True)
+    ctx = idx[:, -block_size:]
+    logits, _ = model(ctx)
+    pos = ctx.shape[1]
+    for _ in range(n_new):
+        nxt = sample_helper(logits, temperature, top_k)
+        idx = torch.cat([idx, nxt], dim=1)
+        if pos == block_size:
+            model.set_cache(True)
+            ctx = idx[:, -(block_size // 2) :]
+            logits, _ = model(ctx)
+            pos = ctx.shape[1]
+        else:
+            logits, _ = model(nxt, start_pos=pos)
+            pos += 1
+
+    model.set_cache(False)
     return idx
 
 
