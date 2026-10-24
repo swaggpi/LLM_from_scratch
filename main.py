@@ -6,9 +6,10 @@ from torch import nn
 from tqdm import tqdm
 
 from layers import Block, CausalSelfAttention, Embedding, LayerNorm, Linear
+from tokenizer import build_vocab, decode, encode, load_merges
 
 # model
-block_size = 256
+block_size = 512
 n_embd = 384
 n_head = 6
 n_layer = 6
@@ -16,16 +17,18 @@ dropout = 0.2
 temperature = 0.5
 top_k = None
 # training
-batch_size = 32
+batch_size = 16
 lr = 3e-4
-max_steps = 1000
-eval_interval = 50
+max_steps = 7000
+eval_interval = 350
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 with open("data/input.txt", encoding="utf-8") as f:
     text = f.read()
 
+"""
+#Old tokenizer
 chars = sorted(set(text))
 vocab_size = len(chars)
 string_to_int = {char: i for i, char in enumerate(chars)}
@@ -38,9 +41,18 @@ def encode(s: str):
 
 def decode(l: list[int]):
     return "".join(int_to_string[i] for i in l)
+"""
 
+merges = load_merges("merges.txt")
+vocab = build_vocab(merges)
+vocab_size = len(vocab)  # 256 bytes + 768 merges = 1024
 
-data = torch.tensor(encode(text), dtype=torch.long)
+if os.path.exists("data/tokens.pt"):
+    data = torch.load("data/tokens.pt")
+else:
+    data = torch.tensor(encode(text, merges), dtype=torch.long)
+    torch.save(data, "data/tokens.pt")
+
 n = int(0.9 * len(data))
 train_data = data[:n]
 val_data = data[n:]
@@ -132,7 +144,9 @@ else:
             pbar.set_postfix(loss=f"{loss.item():.3f}")
         if step % eval_interval == 0 or step == max_steps - 1:
             losses = estimate_loss()
-            tqdm.write(f"EVAL step {step}: {losses}")  # prints above the bar without breaking it
+            tqdm.write(
+                f"EVAL step {step}: {losses}"
+            )  # prints above the bar without breaking it
             if (
                 losses["val"] < best_val
             ):  # keep only the best model, so late overfitting can't overwrite it
@@ -185,5 +199,5 @@ def generate_cached(model, idx, n_new, temperature=1.0, top_k=None):
     return idx
 
 
-start = torch.zeros((1, 1), dtype=torch.long, device=device)
-print(decode(generate(model, start, 300, temperature, top_k)[0].tolist()))
+start = torch.tensor([encode("\n", merges)], dtype=torch.long, device=device)
+print(decode(generate(model, start, 300, temperature, top_k)[0].tolist(), vocab))
