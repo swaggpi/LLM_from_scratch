@@ -3,3 +3,10 @@ __pycache__/
 input.txt
 .env
 *.pt
+*.log
+arguments.txt
+arguments_sample.txt
+arguments_spend.json
+conspiracy.txt
+conspiracy_sample.txt
+conspiracy_spend.json

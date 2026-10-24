@@ -1,4 +1,5 @@
 import os
+import time
 
 import torch
 import torch.nn.functional as F
@@ -7,17 +8,17 @@ from torch import nn
 from layers import Block, Embedding, LayerNorm, Linear
 
 # model
-block_size = 128
-n_embd = 192
+block_size = 256
+n_embd = 384
 n_head = 6
 n_layer = 6
-dropout = 0.0
+dropout = 0.2
 temperature = 0.5
 top_k = None
 # training
 batch_size = 32
 lr = 3e-4
-max_steps = 5000
+max_steps = 10000
 eval_interval = 500
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -98,7 +99,7 @@ def estimate_loss():
     model.eval()  # dropout off while measuring
     out = {}
     for split in ["train", "val"]:
-        losses = [model(*get_batch(split))[1].item() for _ in range(200)]
+        losses = [model(*get_batch(split))[1].item() for _ in range(50)]
         out[split] = sum(losses) / len(losses)
     model.train()  # dropout back on for training
     return out
@@ -112,15 +113,25 @@ if os.path.exists("model.pt"):
     print("loaded model.pt")
 else:
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
+    start_time = time.time()
+    best_val = float("inf")
     for step in range(max_steps):
         xb, yb = get_batch("train")
         logits, loss = model(xb, yb)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
-        if step % eval_interval == 0:
-            print(step, estimate_loss())
-    torch.save(model.state_dict(), "model.pt")
+        if step % 100 == 0:  # quick progress line: current batch loss + time estimate
+            elapsed = time.time() - start_time
+            left = elapsed / (step + 1) * (max_steps - step - 1)
+            print(f"step {step}/{max_steps} | loss {loss.item():.3f} | {elapsed / 60:.1f} min elapsed, ~{left / 60:.0f} min left")
+        if step % eval_interval == 0 or step == max_steps - 1:
+            losses = estimate_loss()
+            print(f"EVAL step {step}: {losses}")
+            if losses["val"] < best_val:  # keep only the best model, so late overfitting can't overwrite it
+                best_val = losses["val"]
+                torch.save(model.state_dict(), "model.pt")
+                print(f"  saved model.pt (new best val {best_val:.4f})")
 
 
 @torch.no_grad()
