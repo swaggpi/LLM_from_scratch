@@ -1,8 +1,8 @@
 import torch
 import torch.nn.functional as F
-from torch import logit, nn
+from torch import nn
 
-from layers import Embedding
+from layers import Embedding, Head, Linear
 
 with open("input.txt", encoding="utf-8") as f:
     text = f.read()
@@ -51,6 +51,28 @@ class Model1(nn.Module):
         return logits, loss
 
 
+class Model2(nn.Module):
+    def __init__(self, vocab_size, n_embd, block_size):
+        super().__init__()
+        self.token_emb = Embedding(vocab_size, n_embd)
+        self.pos_emb = Embedding(block_size, n_embd)
+        self.head = Head(n_embd, n_embd, block_size)
+        self.lm_head = Linear(n_embd, vocab_size)
+
+    def forward(self, idx, targets=None):
+        B, T = idx.shape
+        tok = self.token_emb(idx)
+        pos = self.pos_emb(torch.arange(T))
+        x = tok + pos
+        x = self.head(x)
+        logits = self.lm_head(x)
+        if targets is None:
+            return logits, None
+        B, T, V = logits.shape
+        loss = F.cross_entropy(logits.view(B * T, V), targets.view(B * T))
+        return logits, loss
+
+
 @torch.no_grad()
 def estimate_loss():
     out = {}
@@ -60,9 +82,10 @@ def estimate_loss():
     return out
 
 
-model = Model1(vocab_size)
+n_embd = 32
+model = Model2(vocab_size, n_embd, block_size)
 
-optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
 for step in range(5000):
     xb, yb = get_batch("train")
     logits, loss = model(xb, yb)
@@ -76,7 +99,7 @@ for step in range(5000):
 @torch.no_grad()
 def generate(model, idx, n_new):
     for _ in range(n_new):
-        logits, _ = model(idx)
+        logits, _ = model(idx[:, -block_size:])
         logits = logits[:, -1, :]
         probs = F.softmax(logits, dim=-1)
         next = torch.multinomial(probs, num_samples=1)

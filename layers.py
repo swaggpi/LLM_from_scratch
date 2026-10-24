@@ -1,4 +1,5 @@
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 
@@ -42,3 +43,25 @@ class LayerNorm(nn.Module):
         var = x.var(dim=-1, keepdim=True, unbiased=False)
         x = (x - mean) / torch.sqrt(var + self.eps)
         return x * self.weight + self.bias
+
+
+class Head(nn.Module):
+    tril: torch.Tensor
+
+    def __init__(self, n_embd, head_size, block_size):
+        super().__init__()
+        self.head_size = head_size
+        self.query = Linear(n_embd, head_size, bias=False)
+        self.key = Linear(n_embd, head_size, bias=False)
+        self.value = Linear(n_embd, head_size, bias=False)
+        self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
+
+    def forward(self, x):
+        B, T, C = x.shape
+        q = self.query(x)
+        k = self.key(x)
+        v = self.value(x)
+        scores = q @ k.transpose(-2, -1) * self.head_size**-0.5
+        scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+        w = F.softmax(scores, dim=-1)
+        return w @ v
