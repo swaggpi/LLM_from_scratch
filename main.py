@@ -1,3 +1,5 @@
+import os
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -10,6 +12,8 @@ n_embd = 192
 n_head = 6
 n_layer = 6
 dropout = 0.0
+temperature = 0.5
+top_k = None
 # training
 batch_size = 32
 lr = 3e-4
@@ -103,23 +107,31 @@ def estimate_loss():
 model = Model2(vocab_size, n_embd, block_size, n_head, n_layer, dropout).to(device)
 print(next(model.parameters()).device)
 
-optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
-for step in range(max_steps):
-    xb, yb = get_batch("train")
-    logits, loss = model(xb, yb)
-    optimizer.zero_grad()
-    loss.backward()
-    optimizer.step()
-    if step % eval_interval == 0:
-        print(step, estimate_loss())
+if os.path.exists("model.pt"):
+    model.load_state_dict(torch.load("model.pt"))
+    print("loaded model.pt")
+else:
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
+    for step in range(max_steps):
+        xb, yb = get_batch("train")
+        logits, loss = model(xb, yb)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        if step % eval_interval == 0:
+            print(step, estimate_loss())
+    torch.save(model.state_dict(), "model.pt")
 
 
 @torch.no_grad()
-def generate(model, idx, n_new):
+def generate(model, idx, n_new, temperature=1.0, top_k=None):
     model.eval()
     for _ in range(n_new):
         logits, _ = model(idx[:, -block_size:])
-        logits = logits[:, -1, :]
+        logits = logits[:, -1, :] / temperature
+        if top_k is not None:
+            v, _ = torch.topk(logits, top_k)
+            logits[logits < v[:, [-1]]] = float("-inf")
         probs = F.softmax(logits, dim=-1)
         next = torch.multinomial(probs, num_samples=1)
         idx = torch.cat([idx, next], dim=-1)
@@ -127,4 +139,4 @@ def generate(model, idx, n_new):
 
 
 start = torch.zeros((1, 1), dtype=torch.long, device=device)
-print(decode(generate(model, start, 300)[0].tolist()))
+print(decode(generate(model, start, 300, temperature, top_k)[0].tolist()))
