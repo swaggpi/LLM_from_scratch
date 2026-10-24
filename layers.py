@@ -92,3 +92,15 @@ class FeedForward(nn.Module):
         x = torch.relu(x)
         x = self.fc2(x)
         return x
+
+
+class Block(nn.Module):
+    def __init__(self, n_embd, num_heads, block_size):
+        super().__init__()
+        self.sa = MultiHeadAttention(n_embd, num_heads, block_size)
+        self.ffwd = FeedForward(n_embd)
+
+    def forward(self, x):
+        x = x + self.sa(x)
+        x = x + self.ffwd(x)
+        return x
