@@ -5,7 +5,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from layers import Block, Embedding, Head, LayerNorm, Linear
+from layers import Block, CausalSelfAttention, Embedding, LayerNorm, Linear
 
 # model
 block_size = 256
@@ -81,7 +81,7 @@ class Model2(nn.Module):
 
     def set_cache(self, on):
         for m in self.modules():
-            if isinstance(m, Head):
+            if isinstance(m, CausalSelfAttention):
                 m.use_cache = on
                 m.cache_k = None
                 m.cache_v = None

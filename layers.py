@@ -57,56 +57,45 @@ class Dropout(nn.Module):
         return x * mask / (1 - self.p)
 
 
-class Head(nn.Module):
+class CausalSelfAttention(nn.Module):
     tril: torch.Tensor
 
-    def __init__(self, n_embd, head_size, block_size, dropout):
+    def __init__(self, n_embd, num_heads, block_size, dropout):
         super().__init__()
-        self.head_size = head_size
-        self.query = Linear(n_embd, head_size, bias=False)
-        self.key = Linear(n_embd, head_size, bias=False)
-        self.value = Linear(n_embd, head_size, bias=False)
+        self.num_heads = num_heads
+        self.head_size = n_embd // num_heads
+        self.qkv = Linear(n_embd, 3 * n_embd, bias=False)
+        self.proj = Linear(n_embd, n_embd)
+        self.attn_dropout = Dropout(dropout)
+        self.resid_dropout = Dropout(dropout)
         self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
-        self.dropout = Dropout(dropout)
         self.use_cache = False
         self.cache_k = None
         self.cache_v = None
 
     def forward(self, x):
         B, T, C = x.shape
-        q = self.query(x)
-        k = self.key(x)
-        v = self.value(x)
+        q, k, v = self.qkv(x).split(C, dim=-1)
+        q = q.view(B, T, self.num_heads, self.head_size).transpose(1, 2)
+        k = k.view(B, T, self.num_heads, self.head_size).transpose(1, 2)
+        v = v.view(B, T, self.num_heads, self.head_size).transpose(1, 2)
 
         if self.use_cache:
             if self.cache_k is not None and self.cache_v is not None:
-                k = torch.cat([self.cache_k, k], dim=1)
-                v = torch.cat([self.cache_v, v], dim=1)
+                k = torch.cat([self.cache_k, k], dim=2)
+                v = torch.cat([self.cache_v, v], dim=2)
             self.cache_k, self.cache_v = k, v
 
         scores = q @ k.transpose(-2, -1) * self.head_size**-0.5
-        T_total = k.shape[1]
+        T_total = k.shape[2]
         scores = scores.masked_fill(
             self.tril[T_total - T : T_total, :T_total] == 0, float("-inf")
         )
         w = F.softmax(scores, dim=-1)
-        w = self.dropout(w)
-        return w @ v
+        w = self.attn_dropout(w)
 
-
-class MultiHeadAttention(nn.Module):
-    def __init__(self, n_embd, num_heads, block_size, dropout):
-        super().__init__()
-        head_size = n_embd // num_heads
-        self.heads = nn.ModuleList(
-            [Head(n_embd, head_size, block_size, dropout) for _ in range(num_heads)]
-        )
-        self.proj = Linear(n_embd, n_embd)
-        self.dropout = Dropout(dropout)
-
-    def forward(self, x):
-        out = torch.cat([h(x) for h in self.heads], dim=-1)
-        return self.dropout(self.proj(out))
+        out = (w @ v).transpose(1, 2).contiguous().view(B, T, C)
+        return self.resid_dropout(self.proj(out))
 
 
 class FeedForward(nn.Module):
@@ -127,7 +116,7 @@ class FeedForward(nn.Module):
 class Block(nn.Module):
     def __init__(self, n_embd, num_heads, block_size, dropout):
         super().__init__()
-        self.sa = MultiHeadAttention(n_embd, num_heads, block_size, dropout)
+        self.sa = CausalSelfAttention(n_embd, num_heads, block_size, dropout)
         self.ffwd = FeedForward(n_embd, dropout)
         self.ln1 = LayerNorm(n_embd)
         self.ln2 = LayerNorm(n_embd)
