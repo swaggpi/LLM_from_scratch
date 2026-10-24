@@ -65,3 +65,17 @@ class Head(nn.Module):
         scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
         w = F.softmax(scores, dim=-1)
         return w @ v
+
+
+class MultiHeadAttention(nn.Module):
+    def __init__(self, n_embd, num_heads, block_size):
+        super().__init__()
+        head_size = n_embd // num_heads
+        self.heads = nn.ModuleList(
+            [Head(n_embd, head_size, block_size) for _ in range(num_heads)]
+        )
+        self.proj = Linear(n_embd, n_embd)
+
+    def forward(self, x):
+        out = torch.cat([h(x) for h in self.heads], dim=-1)
+        return self.proj(out)

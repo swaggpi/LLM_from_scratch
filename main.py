@@ -2,7 +2,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from layers import Embedding, Head, Linear
+from layers import Embedding, Head, Linear, MultiHeadAttention
 
 with open("input.txt", encoding="utf-8") as f:
     text = f.read()
@@ -56,7 +56,7 @@ class Model2(nn.Module):
         super().__init__()
         self.token_emb = Embedding(vocab_size, n_embd)
         self.pos_emb = Embedding(block_size, n_embd)
-        self.head = Head(n_embd, n_embd, block_size)
+        self.head = MultiHeadAttention(n_embd, 4, block_size)
         self.lm_head = Linear(n_embd, vocab_size)
 
     def forward(self, idx, targets=None):
