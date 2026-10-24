@@ -1,9 +1,9 @@
 import os
-import time
 
 import torch
 import torch.nn.functional as F
 from torch import nn
+from tqdm import tqdm
 
 from layers import Block, CausalSelfAttention, Embedding, LayerNorm, Linear
 
@@ -18,8 +18,8 @@ top_k = None
 # training
 batch_size = 32
 lr = 3e-4
-max_steps = 10000
-eval_interval = 500
+max_steps = 1000
+eval_interval = 50
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -120,29 +120,25 @@ if os.path.exists("model.pt"):
     print("loaded model.pt")
 else:
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
-    start_time = time.time()
     best_val = float("inf")
-    for step in range(max_steps):
+    pbar = tqdm(range(max_steps))
+    for step in pbar:
         xb, yb = get_batch("train")
         logits, loss = model(xb, yb)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
-        if step % 100 == 0:  # quick progress line: current batch loss + time estimate
-            elapsed = time.time() - start_time
-            left = elapsed / (step + 1) * (max_steps - step - 1)
-            print(
-                f"step {step}/{max_steps} | loss {loss.item():.3f} | {elapsed / 60:.1f} min elapsed, ~{left / 60:.0f} min left"
-            )
+        if step % 10 == 0:  # loss.item() waits for the GPU, so not every step
+            pbar.set_postfix(loss=f"{loss.item():.3f}")
         if step % eval_interval == 0 or step == max_steps - 1:
             losses = estimate_loss()
-            print(f"EVAL step {step}: {losses}")
+            tqdm.write(f"EVAL step {step}: {losses}")  # prints above the bar without breaking it
             if (
                 losses["val"] < best_val
             ):  # keep only the best model, so late overfitting can't overwrite it
                 best_val = losses["val"]
                 torch.save(model.state_dict(), "model.pt")
-                print(f"  saved model.pt (new best val {best_val:.4f})")
+                tqdm.write(f"  saved model.pt (new best val {best_val:.4f})")
 
 
 def sample_helper(logits, temperature, top_k):
