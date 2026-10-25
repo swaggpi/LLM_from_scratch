@@ -5,9 +5,9 @@ from torch import nn
 from layers import Block, CausalSelfAttention, Embedding, LayerNorm, Linear
 
 block_size = 512
-n_embd = 384
-n_head = 6
-n_layer = 6
+n_embd = 512
+n_head = 8
+n_layer = 8
 dropout = 0.2
 
 

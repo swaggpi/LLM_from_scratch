@@ -1,4 +1,5 @@
 import os
+import time
 
 import torch
 from tqdm import tqdm
@@ -11,10 +12,11 @@ from tokenizer import build_vocab, decode, encode
 temperature = 0.5
 top_k = None
 on_kaggle = "KAGGLE_KERNEL_RUN_TYPE" in os.environ
-batch_size = 64 if on_kaggle else 16
+batch_size = 32 if on_kaggle else 8
 lr = 3e-4
-max_steps = 7000
-eval_interval = 350
+max_steps = 40000
+max_hours = 7
+eval_interval = 500
 use_amp = on_kaggle
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -74,6 +76,7 @@ else:
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     best_val = float("inf")
+    start_time = time.time()
     pbar = tqdm(range(max_steps))
     for step in pbar:
         xb, yb = get_batch("train")
@@ -85,13 +88,17 @@ else:
         scaler.update()
         if step % 10 == 0:
             pbar.set_postfix(loss=f"{loss.item():.3f}")
-        if step % eval_interval == 0 or step == max_steps - 1:
+        out_of_time = time.time() - start_time > max_hours * 3600
+        if step % eval_interval == 0 or step == max_steps - 1 or out_of_time:
             losses = estimate_loss()
             tqdm.write(f"EVAL step {step}: {losses}")
             if losses["val"] < best_val:
                 best_val = losses["val"]
                 torch.save(model.state_dict(), "model.pt")
                 tqdm.write(f"  saved model.pt (new best val {best_val:.4f})")
+        if out_of_time:
+            tqdm.write(f"time limit of {max_hours} h reached at step {step}")
+            break
 
 
 start = torch.tensor([encode("\n", merges)], dtype=torch.long, device=device)
