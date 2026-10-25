@@ -1,5 +1,7 @@
 import os
 
+SEPARATOR = "<|endoftext|>"  # line between conversations in the training data
+
 
 def get_stats(ids):
     counts = {}
@@ -73,21 +75,13 @@ def load_merges(path):
 
 
 if __name__ == "__main__":
-    with open("data/input.txt", encoding="utf-8") as f:
-        text = f.read()
-    if os.path.exists("merges.txt"):
-        merges = load_merges("merges.txt")
-        print("loaded merges.txt")
-    else:
-        merges = train(text, 1024)
-        save_merges(merges, "merges.txt")
-        print("trained and saved merges.txt")
-    print("save/load round trip:", load_merges("merges.txt") == merges)
+    # quick self-test on a small sample; writes no files (main.py builds the real merges.txt)
+    with open("data/arguments.txt", encoding="utf-8") as f:
+        text = f.read()[:100_000]
+    merges = train(text, 400)
     vocab = build_vocab(merges)
     for new_id in range(256, 266):
         print(new_id, repr(vocab[new_id].decode("utf-8", errors="replace")))
-
     ids = encode(text, merges)
-    print(decode(ids, vocab) == text)
+    print("round trip:", decode(ids, vocab) == text)
     print(len(text.encode("utf-8")), "bytes ->", len(ids), "tokens")
-    print(decode(encode("hello world", merges), vocab))
