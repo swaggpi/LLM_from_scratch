@@ -4,7 +4,6 @@ from torch import nn
 
 from layers import Block, CausalSelfAttention, Embedding, LayerNorm, Linear
 
-# model architecture (shared by training and chat, so a saved model.pt always fits)
 block_size = 512
 n_embd = 384
 n_head = 6
@@ -61,7 +60,6 @@ class Model2(nn.Module):
 
 
 def create_model(vocab_size):
-    """Model2 with the architecture settings above."""
     return Model2(vocab_size, n_embd, block_size, n_head, n_layer, dropout)
 
 

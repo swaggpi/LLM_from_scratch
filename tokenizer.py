@@ -1,6 +1,8 @@
 import os
+from functools import partial
+from multiprocessing import get_context
 
-SEPARATOR = "<|endoftext|>"  # line between conversations in the training data
+SEPARATOR = "<|endoftext|>"
 
 
 def get_stats(ids):
@@ -39,7 +41,12 @@ def build_vocab(merges):
     vocab = {i: bytes([i]) for i in range(256)}
     for (a, b), new_id in merges.items():
         vocab[new_id] = vocab[a] + vocab[b]
+    vocab[separator_id(merges)] = SEPARATOR.encode("utf-8")
     return vocab
+
+
+def separator_id(merges):
+    return 256 + len(merges)
 
 
 def decode(ids, vocab):
@@ -49,12 +56,22 @@ def decode(ids, vocab):
 
 def encode(text, merges):
     ids = list(text.encode("utf-8"))
-    while len(ids) >= 2:
-        stats = get_stats(ids)
-        pair = min(stats, key=lambda p: merges.get(p, float("inf")))
-        if pair not in merges:
+    for pair, new_id in merges.items():
+        if len(ids) < 2:
             break
-        ids = merge(ids, pair, merges[pair])
+        ids = merge(ids, pair, new_id)
+    return ids
+
+
+def encode_corpus(text, merges):
+    pieces = text.split(SEPARATOR)
+    with get_context("fork").Pool() as pool:
+        encoded = pool.map(partial(encode, merges=merges), pieces, chunksize=64)
+    ids = []
+    for i, piece in enumerate(encoded):
+        if i > 0:
+            ids.append(separator_id(merges))
+        ids.extend(piece)
     return ids
 
 
@@ -75,7 +92,6 @@ def load_merges(path):
 
 
 if __name__ == "__main__":
-    # quick self-test on a small sample; writes no files (main.py builds the real merges.txt)
     with open("data/arguments.txt", encoding="utf-8") as f:
         text = f.read()[:100_000]
     merges = train(text, 400)

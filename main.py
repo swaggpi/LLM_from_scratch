@@ -1,39 +1,27 @@
 import os
-import random
 
 import torch
 from tqdm import tqdm
 
+from data import load_data
 from model import block_size, create_model, generate
-from tokenizer import SEPARATOR, build_vocab, decode, encode, load_merges, save_merges, train
+from tokenizer import build_vocab, decode, encode
 
-# model architecture settings live in model.py (shared with chat.py)
 # generation (sample printed after training)
 temperature = 0.5
 top_k = None
-# data
-data_files = ["data/arguments.txt", "data/conspiracy.txt"]
-tokenizer_vocab_size = 1024
-tokenizer_sample_chars = 2_000_000  # learn the merges on a sample: frequent pieces show up there too
-# training
-batch_size = 16
+on_kaggle = "KAGGLE_KERNEL_RUN_TYPE" in os.environ
+batch_size = 64 if on_kaggle else 16
 lr = 3e-4
 max_steps = 7000
 eval_interval = 350
+use_amp = on_kaggle
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
-# Mix the conversations of both files, so train and val each contain Troll AND Truther.
-# Fixed seed: every run gets the same order, so data/tokens.pt stays valid.
-conversations = []
-for path in data_files:
-    with open(path, encoding="utf-8") as f:
-        conversations += [c.strip() for c in f.read().split(SEPARATOR) if c.strip()]
-random.Random(0).shuffle(conversations)
-text = "".join(c + "\n\n" + SEPARATOR + "\n\n" for c in conversations)
-
 """
 #Old tokenizer
+
 chars = sorted(set(text))
 vocab_size = len(chars)
 string_to_int = {char: i for i, char in enumerate(chars)}
@@ -48,21 +36,9 @@ def decode(l: list[int]):
     return "".join(int_to_string[i] for i in l)
 """
 
-if os.path.exists("merges.txt"):
-    merges = load_merges("merges.txt")
-else:
-    print(f"training tokenizer on the first {tokenizer_sample_chars:,} characters...")
-    merges = train(text[:tokenizer_sample_chars], tokenizer_vocab_size)
-    save_merges(merges, "merges.txt")
+merges, data = load_data()
 vocab = build_vocab(merges)
-vocab_size = len(vocab)  # 256 bytes + 768 merges = 1024
-
-if os.path.exists("data/tokens.pt"):
-    data = torch.load("data/tokens.pt")
-else:
-    print("encoding all text (slow, only on the first run)...")
-    data = torch.tensor(encode(text, merges), dtype=torch.long)
-    torch.save(data, "data/tokens.pt")
+vocab_size = len(vocab)
 
 n = int(0.9 * len(data))
 train_data = data[:n]
@@ -79,41 +55,40 @@ def get_batch(type):
 
 @torch.no_grad()
 def estimate_loss():
-    model.eval()  # dropout off while measuring
+    model.eval()
     out = {}
     for split in ["train", "val"]:
         losses = [model(*get_batch(split))[1].item() for _ in range(50)]
         out[split] = sum(losses) / len(losses)
-    model.train()  # dropout back on for training
+    model.train()
     return out
 
 
 model = create_model(vocab_size).to(device)
-print(next(model.parameters()).device)
+print(f"{next(model.parameters()).device} | batch {batch_size} | amp {use_amp}")
 
 if os.path.exists("model.pt"):
     model.load_state_dict(torch.load("model.pt"))
     print("loaded model.pt")
 else:
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     best_val = float("inf")
     pbar = tqdm(range(max_steps))
     for step in pbar:
         xb, yb = get_batch("train")
-        logits, loss = model(xb, yb)
+        with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=use_amp):
+            logits, loss = model(xb, yb)
         optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-        if step % 10 == 0:  # loss.item() waits for the GPU, so not every step
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
+        if step % 10 == 0:
             pbar.set_postfix(loss=f"{loss.item():.3f}")
         if step % eval_interval == 0 or step == max_steps - 1:
             losses = estimate_loss()
-            tqdm.write(
-                f"EVAL step {step}: {losses}"
-            )  # prints above the bar without breaking it
-            if (
-                losses["val"] < best_val
-            ):  # keep only the best model, so late overfitting can't overwrite it
+            tqdm.write(f"EVAL step {step}: {losses}")
+            if losses["val"] < best_val:
                 best_val = losses["val"]
                 torch.save(model.state_dict(), "model.pt")
                 tqdm.write(f"  saved model.pt (new best val {best_val:.4f})")

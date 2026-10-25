@@ -12,11 +12,11 @@ MAX_TOKENS = 4000
 INPUT_PRICE = 0.10  # USD per million tokens
 OUTPUT_PRICE = 0.50
 BUDGET_USD = 15.0  # per persona safety cap
-TARGET_MB = 5
+TARGET_MB = 20
 WORKERS = 24
 SAMPLE_LINES = 100
 MAX_FAILURES = 10  # consecutive failed calls before giving up
-SEPARATOR = "<|endoftext|>"  # own line between conversations, so the model knows where one ends
+SEPARATOR = "<|endoftext|>"
 
 TOPICS = [
     "pineapple on pizza", "whether a hot dog is a sandwich", "the moon landing", "tabs vs spaces", "cats vs dogs",

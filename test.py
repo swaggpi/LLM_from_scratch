@@ -5,12 +5,11 @@ from torch import nn
 
 from layers import Embedding, LayerNorm, Linear
 
-torch.manual_seed(0)  # same random numbers every run
+torch.manual_seed(0)
 failures = 0
 
 
 def check(name, test):
-    """Run test() (a function returning True/False); a crash counts as a failure."""
     global failures
     try:
         ok, error = bool(test()), ""
@@ -22,9 +21,6 @@ def check(name, test):
 
 
 def compare(name, mine, ref, x):
-    """Same weights + same input -> outputs and gradients must match."""
-    # Weights start random, so copy theirs into yours. Both name them weight/bias,
-    # so parameters() yields them in the same order.
     with torch.no_grad():
         for p_mine, p_ref in zip(mine.parameters(), ref.parameters()):
             p_mine.copy_(p_ref)
@@ -48,12 +44,9 @@ def compare(name, mine, ref, x):
         )
 
 
-# --- Linear ---
-x = torch.randn(4, 8, 32)  # (B, T, C)
+x = torch.randn(4, 8, 32)
 compare("Linear 32->16", Linear(32, 16), nn.Linear(32, 16), x)
-compare(
-    "Linear 32->32", Linear(32, 32), nn.Linear(32, 32), x
-)  # equal sizes hide a missing .T
+compare("Linear 32->32", Linear(32, 32), nn.Linear(32, 32), x)
 compare("Linear no bias", Linear(32, 16, bias=False), nn.Linear(32, 16, bias=False), x)
 
 
@@ -74,8 +67,7 @@ def linear_init():
 check("Linear by hand [4.5, 1.0]", linear_by_hand)
 check("Linear init within ±1/sqrt(in)", linear_init)
 
-# --- Embedding ---
-idx = torch.randint(0, 10, (4, 8))  # (B, T) token IDs
+idx = torch.randint(0, 10, (4, 8))
 compare("Embedding", Embedding(10, 32), nn.Embedding(10, 32), idx)
 
 
@@ -86,11 +78,8 @@ def embedding_init():
 
 check("Embedding init mean≈0 std≈1", embedding_init)
 
-# --- LayerNorm ---
 ref = nn.LayerNorm(32)
-with (
-    torch.no_grad()
-):  # non-default values, otherwise a missing "+ bias" or "* weight" goes unnoticed
+with torch.no_grad():
     ref.weight.uniform_(0.5, 1.5)
     ref.bias.uniform_(-1, 1)
 compare("LayerNorm", LayerNorm(32), ref, torch.randn(4, 8, 32))
